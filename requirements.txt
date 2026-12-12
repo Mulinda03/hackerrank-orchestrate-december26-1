@@ -1,0 +1,6 @@
+langchain
+langchain-anthropic
+langchain-classic
+langchain-core
+pydantic>=2
+python-dotenv
