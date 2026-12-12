@@ -59,7 +59,7 @@ def check_output(
     header_ok = actual_header == EXPECTED_COLUMNS
     seen: set[str] = set()
     row_by_id: dict[str, dict[str, str]] = {}
-    duplicate_ids = set[str] = set()
+    duplicate_ids: set[str] = set()
 
     for row in output_rows:
         case_id = (row.get("case_id") or "").strip()
