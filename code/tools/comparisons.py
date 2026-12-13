@@ -67,13 +67,17 @@ def _campaign_scope_delivery_ids(
         return set()
 
     root = Path(dataset_dir)
-    ads_path = root / "ads.sqlite"
-    delivery_path = root / "delivery_report.sqlite"
-
-    ads_db = sqlite3.connect(ads_path.resolve().as_uri() + "?mode=ro", uri=True)
-    delivery_db = sqlite3.connect(
-        delivery_path.resolve().as_uri() + "?mode=ro", uri=True
+    ads_db = sqlite3.connect(
+        (root / "ads.sqlite").resolve().as_uri() + "?mode=ro", uri=True
     )
+    scopes_db = sqlite3.connect(
+        (root / "case_scopes.sqlite").resolve().as_uri() + "?mode=ro", uri=True
+    )
+    delivery_db = sqlite3.connect(
+        (root / "delivery_report.sqlite").resolve().as_uri() + "?mode=ro",
+        uri=True,
+    )
+    scopes_db.row_factory = sqlite3.Row
 
     try:
         campaign_ads = {
@@ -90,21 +94,64 @@ def _campaign_scope_delivery_ids(
         if not campaign_ads:
             return set()
 
-        ad_marks = ",".join("?" for _ in campaign_ads)
         scope_marks = ",".join("?" for _ in scope_ids)
+        targets = scopes_db.execute(
+            f"""
+            SELECT country, region, platform, channel, device, os, language
+            FROM case_scopes
+            WHERE scope_id IN ({scope_marks})
+            """,
+            scope_ids,
+        ).fetchall()
 
-        rows = delivery_db.execute(
+        related_scope_ids = set()
+        for target in targets:
+            related = scopes_db.execute(
+                """
+                SELECT scope_id
+                FROM case_scopes
+                WHERE country = ?
+                  AND region = ?
+                  AND platform = ?
+                  AND channel = ?
+                  AND device = ?
+                  AND os = ?
+                  AND language = ?
+                  AND eligible = 1
+                """,
+                tuple(
+                    target[key]
+                    for key in (
+                        "country",
+                        "region",
+                        "platform",
+                        "channel",
+                        "device",
+                        "os",
+                        "language",
+                    )
+                ),
+            )
+            related_scope_ids.update(str(row[0]) for row in related)
+
+        if not related_scope_ids:
+            return set()
+
+        ad_marks = ",".join("?" for _ in campaign_ads)
+        related_marks = ",".join("?" for _ in related_scope_ids)
+        deliveries = delivery_db.execute(
             f"""
             SELECT delivery_id
             FROM delivery_report
             WHERE ad_id IN ({ad_marks})
-              AND scope_id IN ({scope_marks})
+              AND scope_id IN ({related_marks})
             """,
-            (*sorted(campaign_ads), *scope_ids),
+            (*sorted(campaign_ads), *sorted(related_scope_ids)),
         )
-        return {str(row[0]) for row in rows}
+        return {str(row[0]) for row in deliveries}
     finally:
         ads_db.close()
+        scopes_db.close()
         delivery_db.close()
 
 
@@ -161,6 +208,10 @@ def get_completed_comparisons(
                 or reported_on is None
                 or reported_on > cutoff
             ):
+                continue
+
+            delivery_id = str(row.get(column["delivery_id"], "")).strip()
+            if delivery_id not in relevant_delivery_ids:
                 continue
 
             grouped.setdefault(comparison_id, {}).setdefault(arm_id, []).append(row)

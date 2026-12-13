@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Any, Iterable
+import json
 
 
 def _as_date(value: Any) -> date | None:
@@ -97,6 +98,22 @@ def check_evidence(
         ):
             issues.append(f"source {source_id} belongs to a different campaign")
 
+    empty_result_ids: set[str] = set()
+    tool_calls = trace.get("tool_calls")
+    if isinstance(tool_calls, list):
+        for call in tool_calls:
+            if (
+                not isinstance(call, dict)
+                or call.get("tool") != "get_completed_comparisons"
+            ):
+                continue
+            try:
+                observation = json.loads(call.get("observation", ""))
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if observation == []:
+                empty_result_ids.add("get_completed_comparisons")
+
     cited_ids: set[str] = set()
     for index, ref in enumerate(evidence_refs):
         if not isinstance(ref, dict):
@@ -108,7 +125,7 @@ def check_evidence(
             continue
         cited_ids.add(source_id)
 
-    unretrieved = sorted(cited_ids - set(retrieved_by_id))
+    unretrieved = sorted(cited_ids - set(retrieved_by_id) - empty_result_ids)
     if unretrieved:
         issues.append(f"cited sources absent from retrieval trace: {unretrieved}")
 

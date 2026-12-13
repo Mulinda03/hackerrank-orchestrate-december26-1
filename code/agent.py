@@ -124,7 +124,10 @@ unless that amount is included in allocations. Ensure allocations plus unallocat
 Use only real ad IDs returned by tools and eligible ad/scope pairs in allocations. Proposed control and treatment arms belong in comparisons, never as allocations;
 do not invent ad IDs for test arms. Put the proposed test cost in estimated_cost_usd. Keep unallocated_budget_usd based on actual campaign allocations, and explain any test reserve separately in the rationale.
 Set unallocated_budget_usd to the request budget minus the sum of actual allocations in allocations_json. Do not subtract a proposed test's estimated_cost_usd or available_for_test_usd from unallocated_budget_usd
-Report room remaining above a proposed test's minimum separately in the rationale."""
+Report room remaining above a proposed test's minimum separately in the rationale.
+For every comparison with status "analyzed", provide a non-empty string in "finding".
+If outcome results are unavailable, state that no winner can be determined.
+Never use null for an analyzed comparison's finding."""
 
 
 def _json_result(value: Any) -> str:
