@@ -52,16 +52,13 @@ def check_decision(
     secondary_rule: dict[str, Any] | None = None,
     ad_caps_usd: dict[str, float] | None = None,
     scope_caps_usd: dict[str, float] | None = None,
+    pair_caps_usd: dict[tuple[str, str], float] | None = None,
 ) -> dict[str, Any]:
-    """Check normalized plan data against independently retrieved client limits.
-
-    eligible_pairs contains (ad_variant_id, scope_id) pairs from case scopes.
-    secondary_rule is the client's rule, e.g. {"name": "return_rate",
-    "operator": "<=", "limit": 8}. Optional caps map an ad or scope ID to USD.
-    """
+    """Check budget, eligibility, ad/scope/pair caps, and secondary limits."""
     issues: list[str] = []
     budget = _number(budget_usd)
     unallocated = _number(unallocated_budget_usd)
+
     if budget is None or budget < 0:
         issues.append("client budget is missing, invalid, or negative")
     if unallocated is None or unallocated < 0:
@@ -71,12 +68,14 @@ def check_decision(
     allocated_total = 0.0
     spend_by_ad: dict[str, float] = defaultdict(float)
     spend_by_scope: dict[str, float] = defaultdict(float)
+    spend_by_pair: dict[tuple[str, str], float] = defaultdict(float)
     funded_pairs: set[tuple[str, str]] = set()
 
     for index, allocation in enumerate(allocations):
         if not isinstance(allocation, dict):
             issues.append(f"allocation {index} is not an object")
             continue
+
         ad_id = allocation.get("ad_variant_id")
         scope_id = _scope_id(allocation)
         amount = _number(allocation.get("allocation_usd"))
@@ -85,9 +84,11 @@ def check_decision(
             issues.append(f"allocation {index} has no ad_variant_id")
             continue
         ad_id = str(ad_id)
+
         if scope_id is None:
             issues.append(f"allocation {index} has no scope.scope_id")
             continue
+
         if amount is None or amount <= 0:
             issues.append(f"allocation {index} amount must be a positive number")
             continue
@@ -97,15 +98,21 @@ def check_decision(
         allocated_total += amount
         spend_by_ad[ad_id] += amount
         spend_by_scope[scope_id] += amount
+        spend_by_pair[pair] += amount
+
         if pair not in eligible:
             issues.append(f"allocation uses ineligible ad/scope pair {pair}")
 
     if budget is not None and unallocated is not None:
         if not math.isclose(
-            allocated_total + unallocated, budget, rel_tol=0.0, abs_tol=0.01
+            allocated_total + unallocated,
+            budget,
+            rel_tol=0.0,
+            abs_tol=0.01,
         ):
             issues.append(
-                f"allocations plus unallocated budget ({allocated_total + unallocated:.2f}) "
+                f"allocations plus unallocated budget "
+                f"({allocated_total + unallocated:.2f}) "
                 f"do not reconcile to budget ({budget:.2f})"
             )
 
@@ -125,16 +132,27 @@ def check_decision(
         ):
             issues.append(f"spend for scope {scope_id} exceeds its USD cap")
 
+    for pair, cap in (pair_caps_usd or {}).items():
+        cap_value = _number(cap)
+        normalized_pair = (str(pair[0]), str(pair[1]))
+        if (
+            cap_value is not None
+            and spend_by_pair.get(normalized_pair, 0.0) > cap_value + 0.01
+        ):
+            issues.append(f"spend for ad/scope pair {pair} exceeds its USD cap")
+
     metrics_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
     for index, metric_record in enumerate(decision_metrics):
         if not isinstance(metric_record, dict):
             issues.append(f"decision metric {index} is not an object")
             continue
+
         ad_id = metric_record.get("ad_variant_id")
         scope_id = _scope_id(metric_record)
         if ad_id is None or scope_id is None:
             issues.append(f"decision metric {index} is missing its ad or scope")
             continue
+
         pair = (str(ad_id), scope_id)
         metrics_by_pair[pair] = metric_record
 
@@ -155,10 +173,12 @@ def check_decision(
             expected_name = secondary_rule.get("name")
             expected_operator = secondary_rule.get("operator")
             expected_limit = _number(secondary_rule.get("limit"))
+
             if expected_name and secondary.get("name") != expected_name:
                 issues.append(
                     f"secondary metric for {pair} does not match the client's metric"
                 )
+
             if expected_operator not in _OPERATORS or expected_limit is None:
                 issues.append("client secondary limit is missing or invalid")
             else:
@@ -166,9 +186,13 @@ def check_decision(
                     issues.append(
                         f"secondary operator for {pair} does not match the client rule"
                     )
+
                 reported_limit = _number(secondary.get("limit"))
                 if reported_limit is None or not math.isclose(
-                    reported_limit, expected_limit, rel_tol=0.0, abs_tol=1e-9
+                    reported_limit,
+                    expected_limit,
+                    rel_tol=0.0,
+                    abs_tol=1e-9,
                 ):
                     issues.append(
                         f"secondary limit for {pair} does not match the client rule"
@@ -177,9 +201,12 @@ def check_decision(
                 measured = _number(secondary.get("value"))
                 status = secondary.get("status")
                 claimed = secondary.get("meets_limit")
+
                 if status == "confirmed" and measured is not None:
                     computed = _within_limit(
-                        measured, expected_operator, expected_limit
+                        measured,
+                        expected_operator,
+                        expected_limit,
                     )
                     if claimed is not computed:
                         issues.append(
@@ -187,7 +214,8 @@ def check_decision(
                         )
                 elif claimed not in (None, False):
                     issues.append(
-                        f"secondary meets_limit for uncertain {pair} must not claim a pass"
+                        f"secondary meets_limit for uncertain {pair} "
+                        "must not claim a pass"
                     )
 
     for pair in funded_pairs:
@@ -195,6 +223,7 @@ def check_decision(
         if record is None:
             issues.append(f"funded ad/scope pair {pair} has no decision metrics")
             continue
+
         secondary = record.get("secondary")
         if not isinstance(secondary, dict) or secondary.get("meets_limit") is not True:
             issues.append(

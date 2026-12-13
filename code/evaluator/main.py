@@ -14,7 +14,7 @@ from typing import Any
 
 from .comparison_checks import check_comparisons
 from .decision_checks import check_decision
-from .evidence_check import build_source_catalog, check_evidence
+from .evidence_check import check_evidence
 from .output_checks import JSON_COLUMNS, check_output
 from .report import write_evaluation_report
 from .usage import write_usage_report
@@ -99,7 +99,6 @@ def run(args: argparse.Namespace) -> dict[str, int]:
     outputs = _read_output(output_path)
     traces = _read_jsonl(traces_path)
     contexts = _read_jsonl(contexts_path)
-    source_catalog = build_source_catalog(args.dataset)
 
     output_results = check_output(requests_path, output_path)
     output_by_id = {
@@ -121,7 +120,7 @@ def run(args: argparse.Namespace) -> dict[str, int]:
         if trace is not None:
             evidence_refs = plan.get("evidence_refs_json", []) if plan else []
             evidence_results.append(
-                check_evidence(case_id, request, evidence_refs, trace, source_catalog)
+                check_evidence(case_id, request, evidence_refs, trace)
             )
             comparisons = plan.get("comparisons_json", []) if plan else []
             comparison_results.append(

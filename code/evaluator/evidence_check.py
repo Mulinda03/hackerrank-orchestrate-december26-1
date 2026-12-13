@@ -73,10 +73,16 @@ def check_evidence(
         retrieved_by_id[source_id] = item
 
         available_at = _as_date(item.get("available_at"))
-        if available_at is None:
+        source_type = str(item.get("source_type", ""))
+        date_required = source_type in {
+            "get_performance",
+            "get_completed_comparisons",
+        }
+
+        cutoff = _as_date(request.get("as_of"))
+        if available_at is None and date_required:
             issues.append(f"source {source_id} has missing or invalid available_at")
-        else:
-            cutoff = _as_date(request.get("as_of"))
+        elif available_at is not None:
             if cutoff is None:
                 issues.append("request has missing or invalid as_of cutoff")
             elif available_at > cutoff:

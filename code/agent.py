@@ -275,12 +275,28 @@ class CampaignAgent:
         )
 
         try:
-            plan = self._parser.parse(result["output"])
+            output = result["output"]
+
+            if isinstance(output, list):
+                text_parts = []
+                for block in output:
+                    if isinstance(block, str):
+                        text_parts.append(block)
+                    elif isinstance(block, dict) and isinstance(block.get("text"), str):
+                        text_parts.append(block["text"])
+
+                output = "\n".join(text_parts)
+
+            if not isinstance(output, str) or not output.strip():
+                raise ValueError("Agent returned no text to parse")
+
+            parsed_plan = self._parser.parse(output)
         except (ValidationError, ValueError, KeyError) as error:
             raise ValueError(
                 f"Could not parse a valid campaign plan for {case_id}: {error}"
             ) from error
-        plan_data = plan.model_dump()
+
+        plan_data = parsed_plan.model_dump()
         plan_data["case_id"] = case_id
 
         tool_calls = []
@@ -298,6 +314,7 @@ class CampaignAgent:
                 decoded = json.loads(observation_text)
             except (json.JSONDecodeError, TypeError):
                 continue
+
             for item in _walk_dicts(decoded):
                 source_id = item.get("source_id")
                 if source_id is None:
@@ -314,8 +331,10 @@ class CampaignAgent:
                         if item.get(key) is not None:
                             source_id = item[key]
                             break
+
                 if source_id is None:
                     continue
+
                 evidence = {
                     "source_id": str(source_id),
                     "source_type": getattr(action, "tool", ""),
@@ -332,6 +351,7 @@ class CampaignAgent:
                     if item.get(key) is not None:
                         evidence["available_at"] = str(item[key])
                         break
+
                 if item.get("campaign_id") is not None:
                     evidence["campaign_id"] = str(item["campaign_id"])
                 retrieved_evidence.append(evidence)

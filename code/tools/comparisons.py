@@ -62,12 +62,7 @@ def get_completed_comparisons(
     dataset_dir: str | Path,
     as_of: str,
 ) -> list[dict[str, Any]]:
-    """Return tests completed and reportable by as_of with arm deliveries.
-
-    Table relationships are discovered from comparison_id/test_id, arm_id, and
-    delivery_id columns. A completed test must have an explicit completion or
-    publication date so future results cannot enter today's decision.
-    """
+    """Return A/B comparisons with both arms reported by the as-of date."""
     cutoff = _date(as_of)
     if cutoff is None:
         raise ValueError("as_of must be a valid YYYY-MM-DD date")
@@ -78,117 +73,93 @@ def get_completed_comparisons(
 
     connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
+
     try:
-        tables = _tables(connection)
-        comparison_matches = [
-            item
-            for item in tables
-            if {"status"}.issubset({column.lower() for column in item[1]})
-            and (
-                {"comparison_id"}.issubset({column.lower() for column in item[1]})
-                or {"test_id"}.issubset({column.lower() for column in item[1]})
-            )
-        ]
-        if len(comparison_matches) != 1:
-            raise ValueError(
-                "Could not uniquely identify comparison table by comparison/test ID and status"
-            )
-        comparison_table = comparison_matches[0]
-        comparison_columns = {column.lower(): column for column in comparison_table[1]}
-        id_column = (
-            comparison_columns.get("comparison_id") or comparison_columns["test_id"]
+        table, columns, rows = _single_table(
+            _tables(connection),
+            {
+                "comparison_id",
+                "arm_id",
+                "delivery_id",
+                "assignment_method",
+                "changed_element",
+                "held_fixed",
+                "reported_on",
+            },
+            "A/B test assignment",
         )
-        status_column = comparison_columns["status"]
-        date_names = (
-            "available_at",
-            "published_on",
-            "published_at",
-            "reported_on",
-            "reported_at",
-            "result_available_on",
-            "completed_on",
-            "completed_at",
-        )
-        date_column = next(
-            (
-                comparison_columns[name]
-                for name in date_names
-                if name in comparison_columns
-            ),
-            None,
-        )
-        if date_column is None:
-            raise ValueError(
-                f"Comparison table {comparison_table[0]} has no recognized completion/publication date"
-            )
 
-        arm_tables = [
-            item
-            for item in tables
-            if {"arm_id"}.issubset({column.lower() for column in item[1]})
-            and id_column.lower() in {column.lower() for column in item[1]}
-            and "delivery_id" not in {column.lower() for column in item[1]}
-        ]
-        if len(arm_tables) != 1:
-            raise ValueError("Could not uniquely identify comparison arms table")
-        arm_table = arm_tables[0]
-        arm_columns = {column.lower(): column for column in arm_table[1]}
+        column = {name.lower(): name for name in columns}
+        grouped: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        dates: dict[str, list[date]] = {}
 
-        assignment_tables = [
-            item
-            for item in tables
-            if {"delivery_id", "arm_id"}.issubset(
-                {column.lower() for column in item[1]}
-            )
-            and id_column.lower() in {column.lower() for column in item[1]}
-        ]
-        if len(assignment_tables) != 1:
-            raise ValueError(
-                "Could not uniquely identify arm delivery assignment table"
-            )
-        assignment_table = assignment_tables[0]
-        assignment_columns = {column.lower(): column for column in assignment_table[1]}
+        for row in rows:
+            comparison_id = str(row.get(column["comparison_id"], "")).strip()
+            arm_id = str(row.get(column["arm_id"], "")).strip()
+            reported_on = _date(row.get(column["reported_on"]))
 
-        tests: list[dict[str, Any]] = []
-        for record in comparison_table[2]:
-            status = str(record.get(status_column, "")).strip().lower()
-            if status not in {"complete", "completed", "analyzed"}:
-                continue
-            completion_date = _date(record.get(date_column))
-            if completion_date is None or completion_date > cutoff:
+            if (
+                not comparison_id
+                or not arm_id
+                or reported_on is None
+                or reported_on > cutoff
+            ):
                 continue
 
-            comparison_id = str(record[id_column])
-            arms = [
-                row
-                for row in arm_table[2]
-                if str(row.get(arm_columns[id_column.lower()])) == comparison_id
-            ]
-            arm_results = []
-            for arm in arms:
-                arm_id = str(arm[arm_columns["arm_id"]])
-                deliveries = [
-                    row
-                    for row in assignment_table[2]
-                    if str(row.get(assignment_columns[id_column.lower()]))
-                    == comparison_id
-                    and str(row.get(assignment_columns["arm_id"])) == arm_id
-                ]
-                arm_results.append(
+            grouped.setdefault(comparison_id, {}).setdefault(arm_id, []).append(row)
+            dates.setdefault(comparison_id, []).append(reported_on)
+
+        comparisons = []
+
+        for comparison_id, arms_by_id in sorted(grouped.items()):
+            # A comparison needs at least two arms reported by the cutoff.
+            if len(arms_by_id) < 2:
+                continue
+
+            arms = []
+            for arm_id, assignments in sorted(arms_by_id.items()):
+
+                def distinct_values(field: str) -> list[str]:
+                    return sorted(
+                        {
+                            str(record[column[field]]).strip()
+                            for record in assignments
+                            if record.get(column[field]) is not None
+                            and str(record[column[field]]).strip()
+                        }
+                    )
+
+                arms.append(
                     {
-                        "arm": arm,
-                        "deliveries": deliveries,
+                        "arm": {
+                            "arm_id": arm_id,
+                            "assignment_method": distinct_values("assignment_method"),
+                            "changed_element": distinct_values("changed_element"),
+                            "held_fixed": distinct_values("held_fixed"),
+                        },
+                        "deliveries": [
+                            {
+                                "delivery_id": record[column["delivery_id"]],
+                                "reported_on": record[column["reported_on"]],
+                            }
+                            for record in assignments
+                        ],
                     }
                 )
 
-            tests.append(
+            reported_date = max(dates[comparison_id]).isoformat()
+            comparisons.append(
                 {
                     "source_id": comparison_id,
-                    "comparison": record,
-                    "completion_date": completion_date.isoformat(),
-                    "arms": arm_results,
+                    "comparison": {
+                        "comparison_id": comparison_id,
+                        "reported_on": reported_date,
+                    },
+                    "completion_date": reported_date,
+                    "arms": arms,
                 }
             )
-        return tests
+
+        return comparisons
     finally:
         connection.close()
