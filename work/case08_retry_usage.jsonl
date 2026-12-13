@@ -1,5 +1,0 @@
-{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 3281, "output_tokens": 90, "case_id": "case_08"}
-{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 4196, "output_tokens": 86, "case_id": "case_08"}
-{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 7633, "output_tokens": 233, "case_id": "case_08"}
-{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 9832, "output_tokens": 49, "case_id": "case_08"}
-{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 25724, "output_tokens": 2908, "case_id": "case_08"}
