@@ -19,7 +19,7 @@ from tools.brief import get_campaign_brief
 from tools.comparisons import get_completed_comparisons
 from tools.creative import get_creative
 from tools.performance import retrieve_performance
-from tools.scope import get_case_scopes
+from tools.scope import get_case_scopes, get_pair_spend_limits
 
 
 class ScopeRef(BaseModel):
@@ -106,7 +106,25 @@ support the comparison. Credit a specific creative element only when evidence
 isolates it. Use completed comparisons available by as_of, or propose a future
 test with arms, varied elements, held-fixed elements, and a decision rule.
 Leave unsupported spending unallocated. Cite source IDs in evidence_refs.
-Never invent measurements, source IDs, eligibility, or test prices."""
+Never invent measurements, source IDs, eligibility, or test prices.]
+Never allocate more than the matching pair_caps entry's max_spend_usd.
+Leave any amount that cannot be allocated within all applicable caps unallocated.
+Express percentage metrics in percentage points: 4% is 4.0, and copy the client's percentage limit
+as given (for example, 5.0), not as a fraction (0.05). Only fund an ad/scope pair when its secondary metric
+is confirmed and meets the client's limit. If the metric is above the limit or uncertain, do not fund that pair.
+For each decision metric, use reports for that exact ad_variant_id and scope_id.
+Never transfer a metric value from another ad, scope, or delivery. Cite the matching report, and set meets_limit 
+from that value and the client's limit.
+For evidence_refs, use only source IDs returned by tools; never use a tool name as a source_id.
+A secondary metric with status other than confirmed (including partial_window or pending) does not demonstrate compliance. Set meets_limit to false or omit it, and do not fund that ad/scope pair.
+Include one decision_metrics entry per ad/scope pair. Use the client's exact secondary metric name and report its observed value. Keep projected stress tests out of decision_metrics.
+A scope cap applies to the total allocated across all ads in that scope. Before finalizing, sum allocations by scope_id and keep each sum at or below that scope's max_spend_usd. Leave any budget that exceeds the combined available caps unallocated.
+Before finalizing, sum all allocation_usd values and set unallocated_budget_usd to the request budget minus that sum. Historical spend is not part of the current request budget. Do not subtract a proposed test reserve from unallocated_budget_usd
+unless that amount is included in allocations. Ensure allocations plus unallocated_budget_usd equal the request budget.
+Use only real ad IDs returned by tools and eligible ad/scope pairs in allocations. Proposed control and treatment arms belong in comparisons, never as allocations;
+do not invent ad IDs for test arms. Put the proposed test cost in estimated_cost_usd. Keep unallocated_budget_usd based on actual campaign allocations, and explain any test reserve separately in the rationale.
+Set unallocated_budget_usd to the request budget minus the sum of actual allocations in allocations_json. Do not subtract a proposed test's estimated_cost_usd or available_for_test_usd from unallocated_budget_usd
+Report room remaining above a proposed test's minimum separately in the rationale."""
 
 
 def _json_result(value: Any) -> str:
@@ -184,8 +202,12 @@ class CampaignAgent:
         case_id = str(request.get("case_id", "")).strip()
         campaign_id = str(request.get("campaign_id", "")).strip()
         as_of = str(request.get("as_of", "")).strip()
-        if not case_id or not campaign_id or not as_of:
-            raise ValueError("Request needs case_id, campaign_id, and as_of")
+        decision_deadline = str(request.get("decision_deadline", "")).strip()
+
+        if not case_id or not campaign_id or not as_of or not decision_deadline:
+            raise ValueError(
+                "Request needs case_id, campaign_id, as_of, and decision_deadline"
+            )
 
         scope_data = get_case_scopes(case_id, self.dataset_dir)
         allowed_scope_ids = set(scope_data["eligible_scope_ids"])
@@ -199,14 +221,20 @@ class CampaignAgent:
 
         @tool("get_case_scopes")
         def case_scopes_tool(include_peer_scopes: bool = False) -> str:
-            """Retrieve eligible placements and scope caps for this request."""
-            return _json_result(
-                get_case_scopes(
-                    case_id,
-                    self.dataset_dir,
-                    include_peer_scopes=include_peer_scopes,
-                )
+            """Retrieve eligible placements, scope caps, and ad/scope pair caps."""
+            scope_data = get_case_scopes(
+                case_id,
+                self.dataset_dir,
+                include_peer_scopes=include_peer_scopes,
             )
+            scope_data["pair_caps"] = get_pair_spend_limits(
+                campaign_id=campaign_id,
+                scope_ids=scope_data["eligible_scope_ids"],
+                as_of=as_of,
+                decision_deadline=decision_deadline,
+                dataset_dir=self.dataset_dir,
+            )
+            return _json_result(scope_data)
 
         @tool("get_performance")
         def performance_tool(scope_ids: list[str]) -> str:
@@ -226,13 +254,47 @@ class CampaignAgent:
 
         @tool("get_creative")
         def creative_tool(ad_id: str) -> str:
-            """Retrieve ad copy, CTA, and local media asset path for an ad ID."""
-            return _json_result(get_creative(ad_id, self.dataset_dir))
+            """Retrieve creative details using an ad_id, not a delivery_id."""
+            candidate = str(ad_id).strip()
+            if candidate.startswith("delivery_"):
+                return _json_result(
+                    {
+                        "error": f"{candidate} is a delivery_id, not an ad_id.",
+                        "hint": "Use the ad_id associated with that delivery in the performance results.",
+                    }
+                )
+
+            try:
+                creative = get_creative(candidate, self.dataset_dir)
+            except KeyError as error:
+                return _json_result(
+                    {
+                        "error": str(error),
+                        "hint": "Pass a valid ad_id from the current campaign's performance results.",
+                    }
+                )
+
+            if str(creative.get("campaign_id", "")) != campaign_id:
+                return _json_result(
+                    {
+                        "error": "That ad belongs to a different campaign.",
+                        "hint": "Use creative details only for ads in the current campaign.",
+                    }
+                )
+
+            return _json_result(creative)
 
         @tool("get_completed_comparisons")
         def comparison_tool() -> str:
-            """Retrieve completed A/B tests and their arm deliveries available by as_of."""
-            return _json_result(get_completed_comparisons(self.dataset_dir, as_of))
+            """Retrieve relevant completed A/B tests available by as_of."""
+            return _json_result(
+                get_completed_comparisons(
+                    self.dataset_dir,
+                    as_of,
+                    campaign_id,
+                    sorted(allowed_scope_ids),
+                )
+            )
 
         tools = [
             campaign_brief_tool,
@@ -275,20 +337,25 @@ class CampaignAgent:
         )
 
         try:
-            output = result["output"]
+            raw_output = result.get("output")
+            output = raw_output
 
             if isinstance(output, list):
                 text_parts = []
-                for block in output:
-                    if isinstance(block, str):
-                        text_parts.append(block)
-                    elif isinstance(block, dict) and isinstance(block.get("text"), str):
-                        text_parts.append(block["text"])
+            for block in output:
+                if isinstance(block, str):
+                    text_parts.append(block)
+                elif isinstance(block, dict) and isinstance(block.get("text"), str):
+                    text_parts.append(block["text"])
 
-                output = "\n".join(text_parts)
+            output = "\n".join(text_parts)
 
             if not isinstance(output, str) or not output.strip():
-                raise ValueError("Agent returned no text to parse")
+                raise ValueError(
+                    "Agent returned no text to parse; "
+                    f"raw output type={type(raw_output).__name__}, "
+                    f"preview={repr(raw_output)[:1000]}"
+                )
 
             parsed_plan = self._parser.parse(output)
         except (ValidationError, ValueError, KeyError) as error:

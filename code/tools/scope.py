@@ -77,3 +77,96 @@ def get_case_scopes(
         ],
         "source_ids": [scope["scope_id"] for scope in client_scopes],
     }
+
+
+def get_pair_spend_limits(
+    campaign_id: str,
+    scope_ids: list[str],
+    as_of: str,
+    decision_deadline: str,
+    dataset_dir: str | Path,
+) -> list[dict[str, Any]]:
+    """Return the latest reported spend limit for each campaign ad/scope pair."""
+    root = Path(dataset_dir)
+    ads_path = root / "ads.sqlite"
+    limits_path = root / "ad_limits.sqlite"
+
+    if not ads_path.is_file():
+        raise FileNotFoundError(f"Ads database not found: {ads_path}")
+    if not limits_path.is_file():
+        raise FileNotFoundError(f"Ad limits database not found: {limits_path}")
+
+    normalized_scopes = {str(scope_id) for scope_id in scope_ids}
+    if not normalized_scopes:
+        return []
+
+    ads_db = sqlite3.connect(ads_path.resolve().as_uri() + "?mode=ro", uri=True)
+    limits_db = sqlite3.connect(limits_path.resolve().as_uri() + "?mode=ro", uri=True)
+    ads_db.row_factory = sqlite3.Row
+    limits_db.row_factory = sqlite3.Row
+
+    try:
+        campaign_ads = {
+            str(row["ad_id"])
+            for row in ads_db.execute(
+                """
+                SELECT ad_id
+                FROM ads
+                WHERE campaign_id = ? AND ad_source = 'campaign'
+                """,
+                (campaign_id,),
+            )
+        }
+
+        eligible_pairs = {
+            (ad_id, scope_id)
+            for ad_id in campaign_ads
+            for scope_id in normalized_scopes
+        }
+
+        latest: dict[
+            tuple[str, str],
+            tuple[tuple[str, str, str], dict[str, Any]],
+        ] = {}
+
+        rows = limits_db.execute(
+            """
+            SELECT limit_id, ad_id, scope_id, max_spend_usd,
+                   remaining_capacity, effective_on, reported_on, reason
+            FROM ad_limits
+            WHERE reported_on <= ? AND effective_on <= ?
+            """,
+            (as_of, decision_deadline),
+        )
+
+        for row in rows:
+            ad_id = str(row["ad_id"])
+            scope_id = str(row["scope_id"])
+            pair = (ad_id, scope_id)
+
+            if pair not in eligible_pairs:
+                continue
+
+            rank = (
+                str(row["effective_on"]),
+                str(row["reported_on"]),
+                str(row["limit_id"]),
+            )
+            record = {
+                "limit_id": str(row["limit_id"]),
+                "ad_id": ad_id,
+                "scope_id": scope_id,
+                "max_spend_usd": row["max_spend_usd"],
+                "remaining_capacity": row["remaining_capacity"],
+                "effective_on": row["effective_on"],
+                "reported_on": row["reported_on"],
+                "reason": row["reason"],
+            }
+
+            if pair not in latest or rank > latest[pair][0]:
+                latest[pair] = (rank, record)
+
+        return [latest[pair][1] for pair in sorted(latest)]
+    finally:
+        ads_db.close()
+        limits_db.close()

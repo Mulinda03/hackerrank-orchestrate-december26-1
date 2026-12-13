@@ -58,12 +58,69 @@ def _single_table(
     return matches[0]
 
 
+def _campaign_scope_delivery_ids(
+    dataset_dir: str | Path,
+    campaign_id: str,
+    scope_ids: list[str],
+) -> set[str]:
+    if not scope_ids:
+        return set()
+
+    root = Path(dataset_dir)
+    ads_path = root / "ads.sqlite"
+    delivery_path = root / "delivery_report.sqlite"
+
+    ads_db = sqlite3.connect(ads_path.resolve().as_uri() + "?mode=ro", uri=True)
+    delivery_db = sqlite3.connect(
+        delivery_path.resolve().as_uri() + "?mode=ro", uri=True
+    )
+
+    try:
+        campaign_ads = {
+            str(row[0])
+            for row in ads_db.execute(
+                """
+                SELECT ad_id
+                FROM ads
+                WHERE campaign_id = ? AND ad_source = 'campaign'
+                """,
+                (campaign_id,),
+            )
+        }
+        if not campaign_ads:
+            return set()
+
+        ad_marks = ",".join("?" for _ in campaign_ads)
+        scope_marks = ",".join("?" for _ in scope_ids)
+
+        rows = delivery_db.execute(
+            f"""
+            SELECT delivery_id
+            FROM delivery_report
+            WHERE ad_id IN ({ad_marks})
+              AND scope_id IN ({scope_marks})
+            """,
+            (*sorted(campaign_ads), *scope_ids),
+        )
+        return {str(row[0]) for row in rows}
+    finally:
+        ads_db.close()
+        delivery_db.close()
+
+
 def get_completed_comparisons(
     dataset_dir: str | Path,
     as_of: str,
+    campaign_id: str,
+    scope_ids: list[str],
 ) -> list[dict[str, Any]]:
     """Return A/B comparisons with both arms reported by the as-of date."""
     cutoff = _date(as_of)
+    relevant_delivery_ids = _campaign_scope_delivery_ids(
+        dataset_dir,
+        campaign_id,
+        scope_ids,
+    )
     if cutoff is None:
         raise ValueError("as_of must be a valid YYYY-MM-DD date")
 

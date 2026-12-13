@@ -1,0 +1,13 @@
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 3351, "output_tokens": 98, "case_id": "case_28"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 4287, "output_tokens": 105, "case_id": "case_28"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 23512, "output_tokens": 201, "case_id": "case_28"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 24629, "output_tokens": 1004, "case_id": "case_28"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 28385, "output_tokens": 2348, "case_id": "case_28"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 3331, "output_tokens": 85, "case_id": "case_29"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 4229, "output_tokens": 84, "case_id": "case_29"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 7023, "output_tokens": 216, "case_id": "case_29"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 38617, "output_tokens": 1160, "case_id": "case_29"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 3342, "output_tokens": 111, "case_id": "case_30"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 39364, "output_tokens": 82, "case_id": "case_30"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 42198, "output_tokens": 194, "case_id": "case_30"}
+{"provider": "anthropic", "model": "claude-haiku-4-5-20251001", "input_tokens": 43245, "output_tokens": 1691, "case_id": "case_30"}

@@ -1,0 +1,4 @@
+{"provider": "anthropic", "model": "claude-sonnet-5-5", "input_tokens": 3765, "output_tokens": 115, "case_id": "case_14"}
+{"provider": "anthropic", "model": "claude-sonnet-5-5", "input_tokens": 29668, "output_tokens": 73, "case_id": "case_14"}
+{"provider": "anthropic", "model": "claude-sonnet-5-5", "input_tokens": 29772, "output_tokens": 64, "case_id": "case_14"}
+{"provider": "anthropic", "model": "claude-sonnet-5-5", "input_tokens": 34035, "output_tokens": 4156, "case_id": "case_14"}
