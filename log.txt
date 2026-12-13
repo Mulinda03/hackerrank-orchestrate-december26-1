@@ -183,3 +183,4 @@ model=not available
 Workspace: /Users/mulinda/Documents/Codex/2026-12-12/he
 Temporary schema checkout: /private/tmp/orchestrate-repo
 
+Packaging notes (2026-12-13): agent-trace.zip contains four available Codex rollout JSONL exports matching this challenge. Sixteen API-key-like strings were redacted in the staged copies. No Claude Code JSONL export was found under ~/.claude/projects. The current Codex conversation was still active when exports were staged, so its final packaging turns may not be present in the raw rollout snapshot.
